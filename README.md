@@ -52,7 +52,7 @@ Spring Boot :8081 -> FastAPI :8000 -> IA + smart contracts
 - Docker Desktop avec WSL 2 sous Windows ;
 - Docker Engine et le plugin Compose v2 sous Linux ;
 - Docker Desktop sous macOS ;
-- Ports disponibles : `4200`, `8000`, `8081`, `8180`, `8545`, `8080` et `5001`.
+- Ports disponibles : `4200`, `8000`, `8081`, `8180`, `8545`, `8089` et `5001`.
 
 Java, Node.js, Python, Maven, PostgreSQL et les dépendances de développement ne sont pas nécessaires sur la machine hôte : ils sont utilisés dans les conteneurs.
 
@@ -99,7 +99,7 @@ Ouvrir l'application :
 - Backend : http://localhost:8081
 - Console Keycloak : http://127.0.0.1:8180
 - Hardhat : http://127.0.0.1:8545
-- IPFS Gateway : http://localhost:8080
+- IPFS Gateway : http://localhost:8089
 
 ## Comptes de démonstration
 
@@ -174,7 +174,9 @@ Un QR code non confirmé expire après 10 minutes. Un code TOTP accepté ne peut
 3. Rejouez une même requête avec le même nonce.
 4. Utilisez une requête dont l'horodatage est trop ancien.
 
-Le nonce doit être un UUID unique. Les requêtes datant de plus de 30 secondes ou antérieures de plus de 5 secondes dans le futur sont refusées. Redis conserve un nonce pendant 35 secondes.
+Le nonce doit être un UUID unique. Les requêtes datant de plus de 30 secondes, ou datées de plus de 5 minutes dans le futur, sont refusées. Redis conserve un nonce pendant 330 secondes (30 s + 5 min), ce qui empêche tout rejeu pendant toute la durée d'acceptation.
+
+> La tolérance de 5 minutes vers le futur (`REQUEST_MAX_FUTURE_SKEW_SECONDS` dans `api/settings.py`) compense un décalage d'horloge entre le navigateur et le serveur, par exemple une VM. Sur des machines synchronisées (NTP), on peut la réduire à quelques secondes.
 
 ### 4. Administration
 
@@ -228,7 +230,7 @@ docker compose up -d --force-recreate sniffer
 Lors d'une décision, FastAPI affiche le CID de la preuve. Avec un CID affiché sous la forme `Qm...` :
 
 ```text
-http://localhost:8080/ipfs/<CID>
+http://localhost:8089/ipfs/<CID>
 ```
 
 Le document JSON correspondant doit être accessible depuis cette URL.

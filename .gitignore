@@ -39,3 +39,8 @@ reports/scenarios.json
 Thumbs.db
 desktop.ini
 *.log
+
+# Copies de sauvegarde et résultats de mesure (régénérés)
+*.bak
+*.orig
+reports/benchmark.json

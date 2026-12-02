@@ -1,6 +1,6 @@
 from pathlib import Path
 from typing import Any
-import json, time, uuid
+import json, logging, time, uuid
 from datetime import datetime, timezone
 from ai.risk import RiskEngine
 from api import settings
@@ -9,8 +9,15 @@ from api.chain import Chain
 from api.evidence import EvidenceStore
 from api.mfa import MfaService
 
+log = logging.getLogger(__name__)
+
+
 class UserProfiles:
-    """Gère les profils utilisateurs (zone habituelle, secret TOTP chiffré)."""
+    """Profils utilisateurs hors chaîne (zone habituelle, MFA).
+
+    Les secrets TOTP (actif et en attente d'activation) sont chiffrés sur disque avec la clé ZTB_MASTER_KEY
+    (api/crypto.py) et déchiffrés à la lecture. Un profil absent est renvoyé comme un dictionnaire vide.
+    """
 
     def __init__(self, path: str | Path):
         self.path = Path(path)
@@ -18,31 +25,69 @@ class UserProfiles:
         if not self.path.exists():
             self.path.write_text("{}")
 
+    # ------------------------------------------------------------------ lecture / écriture du fichier
     def _load(self) -> dict[str, dict[str, Any]]:
         return json.loads(self.path.read_text() or "{}")
 
     def _save(self, data: dict[str, dict[str, Any]]) -> None:
-        self.path.write_text(json.dumps(data, indent=2))
+        text = json.dumps(data, indent=2)
+        tmp = self.path.with_suffix(self.path.suffix + ".tmp")
+        try:
+            tmp.write_text(text)
+            tmp.replace(self.path)  # écriture atomique (Linux / Docker)
+        except OSError:
+            # Windows peut refuser le remplacement d'un fichier ouvert : écriture directe.
+            self.path.write_text(text)
+            tmp.unlink(missing_ok=True)
 
-    def get(self, user: str) -> dict[str, Any] | None:
-        data = self._load()
-        profile = data.get(user)
-        if not profile:
-            return None
-        if "totp_secret" in profile and profile["totp_secret"]:
-            try:
+    # ------------------------------------------------------------------ chiffrement des secrets
+    @staticmethod
+    def _encrypt(profile: dict[str, Any]) -> dict[str, Any]:
+        stored = dict(profile)
+        if stored.get("totp_secret"):
+            stored["totp_secret"] = encrypt_secret(stored["totp_secret"])
+        pending = stored.get("totp_pending")
+        if isinstance(pending, dict) and pending.get("secret"):
+            stored["totp_pending"] = {**pending, "secret": encrypt_secret(pending["secret"])}
+        return stored
+
+    @staticmethod
+    def _decrypt(user: str, stored: dict[str, Any]) -> dict[str, Any]:
+        profile = dict(stored)
+        try:
+            if profile.get("totp_secret"):
                 profile["totp_secret"] = decrypt_secret(profile["totp_secret"])
-            except Exception:
-                pass
+            pending = profile.get("totp_pending")
+            if isinstance(pending, dict) and pending.get("secret"):
+                profile["totp_pending"] = {**pending, "secret": decrypt_secret(pending["secret"])}
+        except Exception:
+            # Clé ZTB_MASTER_KEY changée ou ancien secret en clair : le secret est inutilisable.
+            # On l'ignore (l'utilisateur devra réactiver sa MFA) plutôt que de comparer des codes à du texte chiffré.
+            log.warning("Secret MFA illisible pour %s : réactivation de la MFA nécessaire", user)
+            profile.pop("totp_secret", None)
+            profile.pop("totp_pending", None)
+            profile["mfa_enabled"] = False
         return profile
+
+    # ------------------------------------------------------------------ API publique
+    def get(self, user: str) -> dict[str, Any]:
+        stored = self._load().get(user)
+        return self._decrypt(user, stored) if stored else {}
 
     def set(self, user: str, profile: dict[str, Any]) -> None:
         data = self._load()
-        stored = dict(profile)
-        if "totp_secret" in stored and stored["totp_secret"]:
-            stored["totp_secret"] = encrypt_secret(stored["totp_secret"])
-        data[user] = stored
+        data[user] = self._encrypt(profile)
         self._save(data)
+
+    def update(self, user: str, **fields: Any) -> None:
+        """Met à jour certains champs du profil ; une valeur None supprime le champ."""
+        profile = self.get(user)
+        for key, value in fields.items():
+            if value is None:
+                profile.pop(key, None)
+            else:
+                profile[key] = value
+        self.set(user, profile)
 
     def delete(self, user: str) -> None:
         data = self._load()
@@ -50,25 +95,7 @@ class UserProfiles:
         self._save(data)
 
     def all(self) -> dict[str, dict[str, Any]]:
-        data = self._load()
-        for profile in data.values():
-            if "totp_secret" in profile and profile["totp_secret"]:
-                try:
-                    profile["totp_secret"] = decrypt_secret(profile["totp_secret"])
-                except Exception:
-                    pass
-        return data
-
-
-    def update(self, user: str, **kwargs) -> None:
-        data = self._load()
-        if user not in data:
-            data[user] = {}
-        for key, value in kwargs.items():
-            if key == "totp_secret" and value:
-                value = encrypt_secret(value)
-            data[user][key] = value
-        self._save(data)
+        return {user: self._decrypt(user, stored) for user, stored in self._load().items()}
 
 class ZeroTrustEngine:
     def __init__(self, chain: Chain, risk: RiskEngine, evidence: EvidenceStore, profiles: UserProfiles):

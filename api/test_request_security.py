@@ -1,5 +1,6 @@
 import unittest
 
+from api import settings
 from api.request_security import impossible_travel_risk, timestamp_error
 
 
@@ -9,8 +10,10 @@ class RequestSecurityTest(unittest.TestCase):
 
         self.assertIsNone(timestamp_error(now_ms - 29_999, now_ms))
         self.assertEqual(timestamp_error(now_ms - 30_000, now_ms), "horodatage trop ancien")
-        self.assertIsNone(timestamp_error(now_ms + 5_000, now_ms))
-        self.assertEqual(timestamp_error(now_ms + 5_001, now_ms), "horodatage dans le futur")
+        # La tolérance vers le futur est un réglage (api/settings.py) : le test suit sa valeur.
+        future_skew_ms = settings.REQUEST_MAX_FUTURE_SKEW_SECONDS * 1000
+        self.assertIsNone(timestamp_error(now_ms + future_skew_ms, now_ms))
+        self.assertEqual(timestamp_error(now_ms + future_skew_ms + 1, now_ms), "horodatage dans le futur")
 
     def test_impossible_travel_adds_context_risk_for_lyon_to_marseille_in_five_minutes(self):
         risk, reason = impossible_travel_risk(

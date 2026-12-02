@@ -22,22 +22,25 @@ async def get_token():
         resp.raise_for_status()
         return resp.json()["access_token"]
 
-async def one_request(client: httpx.AsyncClient, token: str, semaphore: asyncio.Semaphore) -> float:
+async def one_request(client: httpx.AsyncClient, token: str, semaphore: asyncio.Semaphore) -> tuple[float, str]:
+    """Une demande d'accès réelle ; renvoie (latence en ms, décision ou code d'erreur HTTP)."""
     async with semaphore:
         start = time.perf_counter()
-        await client.post(
+        resp = await client.post(
             API_URL,
             headers={"Authorization": f"Bearer {token}"},
             json={
-                "user": "alice",
+                # L'utilisateur vient du jeton ; la ressource doit exister dans le smart contract AccessPolicy.
                 "device": "dev-alice-01",
                 "location": "Lyon",
-                "resource": "borne:A",
+                "resource": "charge:start",
                 "nonce": str(uuid.uuid4()),
                 "timestamp": int(time.time() * 1000),
             },
         )
-        return (time.perf_counter() - start) * 1000
+        latency = (time.perf_counter() - start) * 1000
+        outcome = resp.json().get("decision", "?") if resp.status_code == 200 else f"HTTP {resp.status_code}"
+        return latency, outcome
 
 async def main():
     print(f"Démarrage du benchmark : {N_REQUESTS} requêtes, concurrence = {CONCURRENCY}")
@@ -46,9 +49,14 @@ async def main():
 
     async with httpx.AsyncClient(timeout=60.0) as client:
         tasks = [one_request(client, token, semaphore) for _ in range(N_REQUESTS)]
-        latencies = await asyncio.gather(*tasks)
+        wall_start = time.perf_counter()
+        results = await asyncio.gather(*tasks)
+        wall_seconds = time.perf_counter() - wall_start
 
-    latencies.sort()
+    latencies = sorted(latency for latency, _ in results)
+    outcomes = {}
+    for _, outcome in results:
+        outcomes[outcome] = outcomes.get(outcome, 0) + 1
     report = {
         "n_requests": N_REQUESTS,
         "concurrency": CONCURRENCY,
@@ -58,7 +66,10 @@ async def main():
         "p99_ms": round(latencies[int(0.99 * len(latencies))], 2),
         "min_ms": round(min(latencies), 2),
         "max_ms": round(max(latencies), 2),
-        "rps": round(N_REQUESTS / (sum(latencies) / 1000 / N_REQUESTS), 2),
+        # Débit réel : requêtes traitées par seconde sur la durée totale du test.
+        "rps": round(N_REQUESTS / wall_seconds, 2),
+        # Répartition des réponses : un benchmark qui ne mesure que des erreurs ne veut rien dire.
+        "outcomes": outcomes,
     }
 
     Path("reports").mkdir(exist_ok=True)

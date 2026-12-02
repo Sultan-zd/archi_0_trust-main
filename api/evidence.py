@@ -1,7 +1,12 @@
 import hashlib
 import json
+import logging
 from pathlib import Path
 import requests
+
+log = logging.getLogger(__name__)
+# Attente maximale d'IPFS : l'envoi est fait pendant la décision, il ne doit pas la ralentir longtemps.
+IPFS_TIMEOUT_SECONDS = 5
 
 def canonical(doc: dict) -> bytes:
     return json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
@@ -19,11 +24,13 @@ class EvidenceStore:
         cid = None
         if self.ipfs:
             try:
-                r = requests.post(f"{self.ipfs}/api/v0/add", files={"file": (f"{request_id}.json", raw)}, timeout=10)
+                r = requests.post(f"{self.ipfs}/api/v0/add", files={"file": (f"{request_id}.json", raw)}, timeout=IPFS_TIMEOUT_SECONDS)
                 r.raise_for_status()
                 cid = r.json()["Hash"]
                 (self.dir / f"{request_id}.cid").write_text(cid)
-            except requests.RequestException:
+            except requests.RequestException as e:
+                # La preuve reste enregistrée localement et ancrée on-chain : seule la copie IPFS manque.
+                log.warning("Preuve %s non envoyée sur IPFS : %s", request_id, e)
                 cid = None
         return digest, cid
 

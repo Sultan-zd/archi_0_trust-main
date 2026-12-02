@@ -8,6 +8,7 @@ import pyotp
 import redis
 import requests
 from api import settings
+from api.pdp import UserProfiles
 
 API = os.getenv("API_URL", "http://127.0.0.1:8000")
 KEYCLOAK_URL = os.getenv("SCENARIOS_KEYCLOAK_URL", os.getenv("KEYCLOAK_URL", "http://127.0.0.1:8180"))
@@ -66,7 +67,8 @@ def ensure_mfa(user):
     response = requests.get(f"{API}/mfa/status", headers=auth_header(user), timeout=15)
     response.raise_for_status()
     if response.json()["enabled"]:
-        MFA_SECRETS[user] = json.loads(settings.USERS_FILE.read_text(encoding="utf-8"))[user]["totp_secret"]
+        # Les secrets sont chiffrés sur disque (api/crypto.py) : UserProfiles les déchiffre.
+        MFA_SECRETS[user] = UserProfiles(settings.USERS_FILE).get(user)["totp_secret"]
         return
     response = requests.post(f"{API}/mfa/enroll", json={}, headers=auth_header(user), timeout=15)
     response.raise_for_status()
