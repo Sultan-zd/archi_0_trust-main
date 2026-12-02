@@ -17,3 +17,4 @@ scikit-learn==1.7.2
 xgboost-cpu==3.4.1
 scapy
 qrcode
+httpx

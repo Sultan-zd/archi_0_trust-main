@@ -1,3 +1,4 @@
+import pyotp
 from api import settings
 from api.chain import Chain
 from api.pdp import UserProfiles
@@ -12,12 +13,11 @@ DEVICES = [
     ("alice-phone", "alice"),
     ("dev-alice-01", "alice"),
     ("bob-laptop", "bob"),
+    ("dev-bob-01", "bob"),
     ("root-laptop", "root"),
     ("eve-phone", "eve"),
-    # Appareil par defaut utilise par POST /access quand le client n'envoie pas de "device".
     ("alice-device", "alice"),
     ("bob-device", "bob"),
-    ("dev-bob-01", "bob"),
     ("root-device", "root"),
     ("eve-device", "eve"),
 ]
@@ -31,18 +31,19 @@ def main() -> None:
             tx = chain.register_user(user, role)
             print(f"utilisateur {user:6s} ({role}) gas={tx.gas_used}")
         if not profiles.get(user):
-            # Pas de secret TOTP : chaque utilisateur active sa MFA lui-meme (ecran « Activer la MFA »).
-            profiles.set(user, {"home_location": zone})
+            profiles.set(user, {"home_location": zone, "totp_secret": pyotp.random_base32()})
+            print(f"profil {user:6s} créé (secret TOTP chiffré)")
 
     for device, owner in DEVICES:
         if not chain.registry.functions.getDevice(chain.w3.keccak(text=device)).call()[2]:
             tx = chain.register_device(device, owner)
             print(f"appareil {device:12s} -> {owner} gas={tx.gas_used}")
 
-    print(f"Profils hors chaine (zones habituelles, MFA) : {settings.USERS_FILE}")
+    print(f"Profils hors chaine (zones, secrets TOTP chiffrés) : {settings.USERS_FILE}")
     for user, *_ in USERS:
-        state = "activee" if profiles.get(user).get("mfa_enabled") else "a activer par l'utilisateur"
-        print(f" MFA de {user:5s} : {state}")
+        profile = profiles.get(user)
+        if profile and profile.get("totp_secret"):
+            print(f" code TOTP actuel de {user:5s} : {pyotp.TOTP(profile['totp_secret']).now()}")
 
 if __name__ == "__main__":
     main()

@@ -1,358 +1,271 @@
-# AI-ZTB : Zero Trust pour bornes de recharge de véhicules électriques
+# AI-ZTB
 
-Application de démonstration pour un système de recharge de véhicules électriques protégé par une architecture Zero Trust. Chaque demande est évaluée par une IA (score de risque), validée par un smart contract (ALLOW / MFA / DENY), puis journalisée dans une blockchain avec preuve d'intégrité.
+AI-ZTB est une application de démonstration d'accès Zero Trust pour des bornes de recharge de véhicules électriques.
 
-## Présentation
+À chaque demande, le système vérifie le contexte, calcule un score de risque avec un modèle IA, applique une politique de sécurité, puis peut exiger une authentification forte. La décision est :
 
-Le projet met en œuvre une architecture de sécurité orientée "never trust, always verify" :
+- authentifiée et enregistrée dans PostgreSQL ;
+- validée par un smart contract (`ALLOW`, `MFA` ou `DENY`) ;
+- journalisée dans une blockchain locale ;
+- accompagnée d'une preuve stockée sur IPFS.
 
-- analyse du contexte de la demande (utilisateur, borne, emplacement, appareil, géolocalisation, activité réseau),
-- scoring de risque par un moteur IA,
-- décision de politique via un smart contract,
-- authentification et MFA avec Keycloak,
-- supervision et journalisation de la blockchain,
-- interface web pour l'administration et la supervision.
+```text
+Angular :4200
+    |
+    | JWT Keycloak
+    v
+Spring Boot :8081 -> FastAPI :8000 -> IA + smart contracts
+    |                    |
+    |                    +-> Redis (anti-rejeu / état d'attaque)
+    +-> PostgreSQL       +-> IPFS
+                         +-> Hardhat
+```
+
+## Fonctionnalités
+
+- Authentification OIDC avec Keycloak et protection des routes par rôles.
+- Enregistrement des utilisateurs avec validation du mot de passe et limite anti-abus.
+- Décisions `ALLOW`, `MFA` et `DENY` selon le contexte et les politiques.
+- MFA TOTP avec activation par QR code et renouvellement du secret.
+- Détection des rejets, déplacements impossibles, appareils inconnus et attaques réseau.
+- Bornes, sessions de recharge, historique et supervision administrateur.
+- Journal blockchain avec vérification d'intégrité.
+- Preuves JSON stockées sur IPFS.
+- Scénarios automatisés, tests unitaires et benchmark de latence.
+
+## Architecture
+
+| Composant | Technologie | Rôle |
+|---|---|---|
+| `frontend` | Angular 22, nginx | Interface utilisateur |
+| `backend` | Java 21, Spring Boot | API métier, rôles, PostgreSQL, administration |
+| `api` | Python, FastAPI | IA, politique Zero Trust, MFA, anti-rejeu |
+| `keycloak` | Keycloak 26 | Identités, connexion et jetons JWT |
+| `postgres` | PostgreSQL 17 | Bornes, utilisateurs métier et sessions |
+| `redis` | Redis 7 | Nonces, état d'attaque et données temporaires |
+| `chain` | Hardhat | Blockchain locale et smart contracts |
+| `ipfs` | Kubo | Stockage décentralisé des preuves |
+| `sniffer` | Python | Détection des floods SYN |
 
 ## Prérequis
 
-Une seule dépendance est nécessaire : Docker.
+- Docker Desktop avec WSL 2 sous Windows ;
+- Docker Engine et le plugin Compose v2 sous Linux ;
+- Docker Desktop sous macOS ;
+- Ports disponibles : `4200`, `8000`, `8081`, `8180`, `8545`, `8080` et `5001`.
 
-| Système | À installer |
-| --- | --- |
-| Windows 10/11 | Docker Desktop (backend WSL 2) |
-| Linux (poste local) | Docker Engine + plugin Compose v2 |
-| macOS | Docker Desktop |
-| Serveur Ubuntu partagé | Docker Engine + plugin Compose v2 |
-
-> Java, Node, Python, Maven et PostgreSQL ne sont pas à installer manuellement : tout est encapsulé dans des conteneurs Docker.
+Java, Node.js, Python, Maven, PostgreSQL et les dépendances de développement ne sont pas nécessaires sur la machine hôte : ils sont utilisés dans les conteneurs.
 
 ## Démarrage rapide
 
-### 1. Récupérer le projet
-
-Clonez le dépôt dans un dossier dont le chemin ne contient pas d'espace :
+Depuis la racine du projet :
 
 ```bash
-git clone <url-du-depot> ztb
+cp .env.example .env
 ```
 
-### 2. Ouvrir un terminal dans le dossier du projet
+Sous Windows PowerShell :
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Générez une clé MFA Fernet, puis ajoutez sa valeur à la variable `ZTB_MASTER_KEY` dans `.env` :
 
 ```bash
-cd ztb
+docker run --rm python:3.12-slim python -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"
 ```
 
-### 3. Construire et lancer les services
+Ensuite, démarrez la stack :
 
 ```bash
 docker compose up --build
 ```
 
-Le premier lancement peut prendre 10 à 20 minutes. Les suivants sont généralement plus rapides. Laissez le terminal ouvert pendant le démarrage.
+Au premier lancement, Docker télécharge les images et construit les images Maven, npm et Solidity. Cette opération peut prendre plusieurs minutes.
 
-### 4. Vérifier que l'application est prête
-
-Dans un second terminal :
+Laissez ensuite le terminal ouvert et vérifiez l'état des services :
 
 ```bash
 docker compose ps
 ```
 
-L'application est prête lorsque les services `keycloak`, `chain`, `redis`, `postgres`, `api`, `sniffer`, `backend` et `frontend` sont en statut `running`.
+Services principaux attendus : `keycloak`, `chain`, `redis`, `postgres`, `api`, `sniffer`, `backend`, `frontend` et `ipfs`. Les services `keycloak-init`, `deploy` et `seed` peuvent afficher `exited (0)` : leur exécution est normale.
 
-Les services `keycloak-init`, `deploy` et `seed` peuvent passer en `exited (0)` : c'est attendu.
+Ouvrir l'application :
 
-## Accès à l'application
+- Application : http://localhost:4200
+- API FastAPI : http://localhost:8000/docs
+- Backend : http://localhost:8081
+- Console Keycloak : http://127.0.0.1:8180
+- Hardhat : http://127.0.0.1:8545
+- IPFS Gateway : http://localhost:8080
 
-Ouvrez le navigateur sur :
-
-- `http://localhost:4200`
-
-La page d'accueil publique présente le produit (fonctionnement, simulateur de décision, sécurité). Cliquez sur **Se connecter** pour utiliser un compte de démonstration, ou sur **Créer un compte** ; l'espace privé (`/stations`, `/history`, `/admin`…) exige une connexion.
-
-### Créer un compte (`/inscription`)
-
-Tout visiteur peut créer un compte. Après l'inscription, il se connecte (identifiant pré-rempli) et arrive directement sur l'activation de la MFA par QR code.
-
-- Le compte est créé dans Keycloak **et** enregistré sur la blockchain (avec annulation automatique si l'une des deux étapes échoue).
-- Le rôle est toujours **User** : un rôle envoyé par le client est ignoré. Les rôles Fleet et Admin restent attribués par un administrateur.
-- Mot de passe : 10 caractères minimum, au moins une lettre et un chiffre, sans l'identifiant.
-- Protection contre les abus : piège à robots et limite d'inscriptions par heure (`ZTB_REGISTRATION_PER_CLIENT`, 20 par défaut, et `ZTB_REGISTRATION_GLOBAL`, 200 par défaut). Derrière Docker Desktop ou un proxy, tous les visiteurs peuvent partager la même adresse IP.
-- Aucun e-mail de confirmation n'est envoyé (pas de serveur SMTP configuré).
-
-### Page de connexion
-
-La page de connexion reste servie par Keycloak (le mot de passe ne transite jamais par l'application), avec le thème `ztb` du dossier `keycloak/themes/ztb/`, monté dans le conteneur et activé par `scripts/setup_keycloak.py`. Le même script règle le realm :
-
-- interface en français ;
-- « Se souvenir de moi » ;
-- protection contre les attaques par force brute : après 5 échecs, le compte est verrouillé 60 s (durée doublée à chaque nouvelle série, 15 min maximum). Le message affiché reste « Identifiant ou mot de passe incorrect » pour ne pas révéler le verrouillage.
-
-En `start-dev`, une modification du thème est visible en rechargeant simplement la page.
-
-> Keycloak ne conserve pas ses données : recréer son conteneur efface les comptes créés via l'inscription (les comptes de démonstration sont recréés par `keycloak-init`).
-
-En environnement distant (serveur Ubuntu partagé), utilisez un tunnel SSH puis ouvrez `http://localhost:4200` depuis votre poste local.
-
-### Comptes de démonstration
+## Comptes de démonstration
 
 | Utilisateur | Mot de passe | Rôle |
-| --- | --- | --- |
+|---|---|---|
 | `alice` | `alice123` | User |
 | `bob` | `bob123` | Fleet |
 | `root` | `root123` | Admin |
-| `eve` | `eve123` | User révoquée |
+| `eve` | `eve123` | User révoquable |
 
-Console Keycloak :
+Console administrateur Keycloak :
 
-- `http://127.0.0.1:8180`
-- identifiants : `admin` / `admin`
+- URL : http://127.0.0.1:8180
+- Utilisateur : `admin`
+- Mot de passe : `admin`
 
-> Important : utilisez toujours `localhost` ou `127.0.0.1`. Ne passez jamais par l'IP de la machine sous peine d'erreur `401 invalid_token`.
+Utilisez `localhost` ou `127.0.0.1` pour accéder aux interfaces. Une adresse IP de machine peut changer l'émetteur du jeton JWT et provoquer une erreur `401 invalid_token`.
 
-## Arrêt et remise à zéro
+## Configuration
 
-### Arrêt simple
+Le fichier `.env` contrôle les secrets locaux :
+
+```dotenv
+ADMIN_API_KEY=change-me
+ATTACK_SECONDS=20
+ZTB_MASTER_KEY=<cle-base64-fernet>
+```
+
+Générez une clé de chiffrement Fernet compatible en lançant :
 
 ```bash
-Ctrl + C
+docker run --rm python:3.12-slim python -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"
 ```
 
-### Arrêt sans suppression des données
+Ajoutez la valeur obtenue à `.env` :
 
-```bash
-docker compose down
+```dotenv
+ZTB_MASTER_KEY=<valeur-affichee>
 ```
 
-### Remise à zéro complète
+- `ADMIN_API_KEY` est partagé entre le backend Spring Boot et les routes d'administration FastAPI.
+- `ZTB_MASTER_KEY` chiffre les secrets MFA TOTP.
+- `ATTACK_SECONDS` configure la durée du profil `attack`.
 
-```bash
-docker compose down -v
-```
+Pour une démonstration locale, les valeurs par défaut sont suffisantes. Elles ne doivent pas être utilisées en production.
 
-Pour une démonstration propre, il est recommandé de lancer :
+## Parcours de démonstration
 
-```bash
-docker compose down -v
-docker compose up --build
-```
+### 1. Décision `ALLOW`
 
-La blockchain est éphémère : les appareils de démonstration sont réenregistrés automatiquement par `scripts/seed_identities.py`.
+1. Connectez-vous avec `alice` / `alice123`.
+2. Ouvrez **Recharger**.
+3. Sélectionnez une borne de Lyon.
+4. Cliquez sur **Démarrer la charge**.
+5. La décision attendue est `ALLOW`.
 
-## Accès depuis un autre poste
+### 2. Décision `MFA`
 
-Sur un serveur Ubuntu partagé, chaque membre de l'équipe peut ouvrir un tunnel SSH depuis son poste local :
+1. Activez la MFA depuis **Sécurité (MFA)**.
+2. Scannez le QR code avec Google Authenticator ou Microsoft Authenticator.
+3. Confirmez avec le code à six chiffres.
+4. Ouvrez une fenêtre privée ou utilisez un autre appareil non enregistré.
+5. Démarrez une charge : la décision attendue est `MFA`.
+6. Saisissez le code TOTP pour obtenir `ALLOW`.
 
-```bash
-ssh -L 4200:localhost:4200 -L 8180:localhost:8180 -L 8081:localhost:8081 -L 8000:localhost:8000 <user>@<ip-du-serveur>
-```
+Un QR code non confirmé expire après 10 minutes. Un code TOTP accepté ne peut pas être réutilisé immédiatement.
 
-Puis ouvrir :
+### 3. Décision `DENY`
 
-```text
-http://localhost:4200
-```
+1. Testez un micro-segment avec le rôle `admin:firmware` avec le compte `alice`.
+2. Simulez un déplacement Lyon-Marseille trop rapide.
+3. Rejouez une même requête avec le même nonce.
+4. Utilisez une requête dont l'horodatage est trop ancien.
 
-Laisser le terminal SSH ouvert pendant toute la session.
+Le nonce doit être un UUID unique. Les requêtes datant de plus de 30 secondes ou antérieures de plus de 5 secondes dans le futur sont refusées. Redis conserve un nonce pendant 35 secondes.
 
-## Guide de test après redémarrage de la VM
+### 4. Administration
 
-### 1. Démarrer les services et recréer le sniffer
+Connectez-vous avec `root` / `root123`.
 
-Dans un terminal sur la VM :
+- Consultez les bornes occupées et arrêtez une charge.
+- Consultez les statistiques, décisions et alertes.
+- Testez les politiques d'accès.
+- Créez un utilisateur.
+- Réinitialisez la MFA d'un utilisateur ayant perdu son téléphone.
+- Révoquez `eve` pour couper son accès.
+- Vérifiez l'intégrité d'une preuve dans le journal blockchain.
 
-```bash
-cd ~/projets_amie/archi_0_trust-main
-docker compose up -d
-docker compose up -d --force-recreate sniffer
-docker compose ps
-```
+## Attaque réseau de démonstration
 
-Le service `sniffer` est recréé pour le rattacher au conteneur `api`. Vérifiez que `keycloak`, `chain`, `redis`, `postgres`, `api`, `sniffer`, `backend` et `frontend` sont `running` ou `healthy`. Les services d'initialisation qui se terminent avec le code `0` sont normaux.
-
-Le service `seed` enregistre automatiquement les appareils de démonstration (`dev-alice-01`, `dev-bob-01`, etc.) dans la blockchain au démarrage.
-
-### 2. Ouvrir le tunnel SSH depuis Windows
-
-Dans PowerShell sur votre PC, en remplaçant `aiaiai` par votre nom d'utilisateur SSH et `192.168.163.134` par l'adresse IP de votre serveur Ubuntu. Les valeurs ci-dessous sont celles de l'exemple : ne les copiez pas telles quelles si votre compte ou votre adresse IP sont différents.
-
-```powershell
-ssh -L 4200:localhost:4200 -L 8180:localhost:8180 -L 8081:localhost:8081 -L 8000:localhost:8000 aiaiai@192.168.163.134
-```
-
-Laissez ce terminal ouvert, puis ouvrez `http://localhost:4200` dans votre navigateur.
-
-### 3. Vérifier l'identifiant de l'appareil dans le navigateur
-
-Dans le navigateur normal, ouvrez les outils de développement (`F12`) → **Application** → **Local Storage** → `http://localhost:4200`.
-
-- Pour Alice, vérifiez que `ztb_device_id` vaut `dev-alice-01`.
-- Pour Bob, vérifiez que `ztb_device_id` vaut `dev-bob-01`.
-
-Si la valeur est différente ou absente, remplacez-la par l'identifiant correspondant, puis rafraîchissez la page (`F5`). Le navigateur crée sinon un identifiant aléatoire, qui n'est pas enregistré dans la blockchain. Le `localStorage` reste sur le PC et est conservé après le redémarrage de la VM ; une fenêtre privée dispose d'un stockage distinct.
-
-### 4. Tester ALLOW et MFA
-
-Dans le navigateur normal :
-
-1. Connectez-vous avec `alice` / `alice123`, ouvrez **Recharger**, puis cliquez sur **Démarrer la charge** : la décision attendue est `ALLOW`.
-2. Dans un autre navigateur normal configuré avec `dev-bob-01`, connectez-vous avec `bob` / `bob123` et répétez le test : `ALLOW`.
-
-Pour tester la MFA, Alice doit d'abord l'activer avec son téléphone (voir ci-dessous). Ensuite, ouvrez une fenêtre privée, connectez-vous avec `alice` / `alice123` et démarrez une charge. La décision attendue est `MFA`. Saisissez le code à 6 chiffres affiché par l'application d'authentification : la décision devient `ALLOW`. Si la MFA n'est pas activée, la page propose un lien vers l'écran d'activation.
-
-### 4 bis. Activer la MFA par QR code (Google / Microsoft Authenticator)
-
-La MFA est gérée par l'API Zero Trust (et non par Keycloak) ; aucun e-mail n'est envoyé.
-
-1. Installez **Google Authenticator** ou **Microsoft Authenticator** sur un téléphone.
-2. Connectez-vous avec `alice` / `alice123`, puis ouvrez **Sécurité (MFA)** → **Activer la MFA**.
-3. Dans l'application : *Ajouter un compte* → *Scanner un code QR*. Le compte `AI-ZTB (alice)` apparaît. (Sinon, *Saisir la clé manuellement* avec la clé affichée sous le QR code, type « basé sur l'heure ».)
-4. Saisissez le code à 6 chiffres affiché par l'application, puis **Confirmer** : la MFA est activée.
-
-Règles de sécurité :
-
-- le secret et le QR code ne sont envoyés qu'au titulaire du compte (identité tirée de son jeton Keycloak) et ne sont plus jamais réaffichés après l'activation, ni à l'utilisateur ni à l'admin ;
-- un QR code non confirmé expire au bout de 10 minutes ;
-- un code accepté ne peut pas être réutilisé (anti-rejeu) : il faut attendre le code suivant (30 s) ;
-- **renouvellement** (nouveau téléphone) : depuis **Sécurité (MFA)**, saisissez un code de l'application actuelle pour obtenir un nouveau QR code. L'ancien secret reste valable tant que le nouveau n'est pas confirmé ;
-- **téléphone perdu** : `root` → **Utilisateurs** → **Réinitialiser MFA**, puis l'utilisateur réactive sa MFA.
-
-> **Comptes existants** : les secrets TOTP créés avant cette version (générés par le serveur et visibles par l'admin) sont considérés comme compromis et ignorés. Chaque utilisateur, y compris `alice`, `bob` et `root`, doit réactiver sa MFA. Sur un volume `state` existant, l'écran l'indique (« Votre ancien secret TOTP a été désactivé »). Un `docker compose down -v` repart de profils sans secret.
-
-### 5. Tester la détection d'attaque
-
-Dans un terminal sur la VM, suivez les journaux du sniffer :
-
-```bash
-cd ~/projets_amie/archi_0_trust-main
-docker compose logs -f sniffer
-```
-
-Dans un second terminal sur la VM, lancez l'attaque :
-
-```bash
-cd ~/projets_amie/archi_0_trust-main
-docker compose --profile attack run --rm attacker
-```
-
-Pendant l'attaque (20 secondes par défaut), une demande de démarrage de charge doit être refusée (`DENY`). Attendez 3 à 4 secondes après la fin de l'attaque et réessayez : la décision attendue est `ALLOW`.
-
-### 6. Tester les fonctions d'administration
-
-Connectez-vous avec `root` / `root123` pour vérifier :
-
-- **Bornes occupées** : consulter et arrêter les charges en cours ;
-- **Supervision** : statistiques, graphiques des décisions et des risques, répartition des décisions par borne, journal blockchain et alertes ;
-- **Politiques d'accès** : consulter et tester les règles ;
-- **Utilisateurs** : créer un compte, réinitialiser la MFA d'un utilisateur (téléphone perdu) et révoquer un compte, par exemple `eve`. L'admin ne voit jamais les secrets ni les codes TOTP.
-
-### 7. Arrêter la VM
-
-Arrêtez les conteneurs puis, si nécessaire, la VM :
-
-```bash
-cd ~/projets_amie/archi_0_trust-main
-docker compose down
-sudo shutdown now
-```
-
-## Scénario de démonstration
-
-Le projet a été conçu pour illustrer plusieurs cas de sécurité Zero Trust :
-
-- `alice` arrive à la borne A à Lyon : `ALLOW`
-- `alice` arrive à la borne B à Paris après un délai compatible : risque contextuel accru (zone inhabituelle)
-- une même demande avec le même nonce est rejouée : `DENY` ; un horodatage expiré est également refusé
-- `alice` passe de Lyon à Marseille en quelques minutes : risque élevé et `DENY` pour déplacement impossible
-- `alice` avec un appareil inconnu (navigation privée) : `MFA` demandée, code saisi depuis son application d'authentification (MFA activée au préalable par QR code)
-- `alice`, sur un micro-segment avec rôle insuffisant (`admin:firmware`) : `DENY`
-- `root` voit la charge d'`alice` et peut l'arrêter, mais pas la démarrer, lorsque la borne est occupée
-- pendant une vraie attaque réseau, `alice` est automatiquement `DENY` avec risque élevé (`95/100`), et un bandeau rouge apparaît côté supervision
-- `root` peut vérifier l'intégrité de la preuve dans le journal blockchain
-- `root` peut créer un compte (l'utilisateur active lui-même sa MFA), puis révoquer `eve` pour couper son accès
-
-## Scénarios automatisés
-
-Après reconstruction des services, lancez le test depuis le conteneur API afin qu'il utilise les profils du volume partagé et les URL internes Docker :
-
-```bash
-docker compose up -d --build api backend frontend
-docker compose up -d --force-recreate sniffer
-docker compose exec api python -m unittest api.test_request_security api.test_mfa
-docker compose exec api python -m scenarios.run_scenarios
-```
-
-Le script obtient les jetons utilisateurs auprès de Keycloak et appelle `/access` avec un jeton Bearer. Il vérifie le rejeu exact d'une requête, un horodatage expiré et le déplacement Lyon–Marseille. Le rapport est écrit dans `reports/scenarios.json`.
-
-La protection anti-rejeu exige un UUID unique et un horodatage en millisecondes : les requêtes de plus de 30 secondes ou situées à plus de 5 secondes dans le futur sont refusées. Redis conserve chaque nonce pendant 35 secondes. La détection de déplacement compare les dernières localisations autorisées connues pour Lyon, Marseille et Paris ; une vitesse supérieure à 150 km/h ajoute 50 points de risque.
-
-## Simulation d'une attaque réseau
-
-L'admin ne peut plus lancer l'attaque depuis l'interface. L'attaque est déclenchée depuis un terminal :
+Lancez un vrai flood SYN depuis Docker :
 
 ```bash
 docker compose --profile attack run --rm attacker
 ```
 
-Durée par défaut : 20 secondes.
-
-Pour modifier la durée :
-
-- Linux / macOS :
+Durée par défaut : 20 secondes. Pour la modifier :
 
 ```bash
+# Linux/macOS
 ATTACK_SECONDS=60 docker compose --profile attack run --rm attacker
-```
 
-- Windows `cmd` :
+# Windows PowerShell
+$env:ATTACK_SECONDS="60"; docker compose --profile attack run --rm attacker
 
-```cmd
+# Windows cmd
 set ATTACK_SECONDS=60 && docker compose --profile attack run --rm attacker
 ```
 
-### Suivre la détection
-
-Dans un second terminal :
+Dans un autre terminal, suivez le sniffer :
 
 ```bash
 docker compose logs -f sniffer
 ```
 
-Une ligne de ce type doit apparaître :
+Pendant l'attaque, les nouvelles demandes sont refusées avec un risque élevé. Quelques secondes après la fin du flood, l'accès redevient normal.
 
-```text
-⚠️ Attaque détectée ! <N> SYN en 2s.
+Si le service `api` est reconstruit ou recréé, recréez aussi le sniffer :
+
+```bash
+docker compose up -d --force-recreate sniffer
 ```
 
-Pendant l'attaque, toute demande est refusée (`DENY`). Environ 3 à 4 secondes après la fin, l'accès redevient normal.
+## Vérifier IPFS
 
-> Important : si le service `api` a été reconstruit, le conteneur `sniffer` reste attaché à l'ancien conteneur. Il faut le recréer avec :
->
-> ```bash
-> docker compose up -d --force-recreate sniffer
-> ```
+Lors d'une décision, FastAPI affiche le CID de la preuve. Avec un CID affiché sous la forme `Qm...` :
+
+```text
+http://localhost:8080/ipfs/<CID>
+```
+
+Le document JSON correspondant doit être accessible depuis cette URL.
 
 ## Tests
 
-### 1. Tests unitaires backend
+### Tests FastAPI
 
 ```bash
-docker run --rm -v "$PWD/backend:/app" -v ztb-m2:/root/.m2 -w /app maven:3.9-eclipse-temurin-21 mvn -B test
+docker compose exec api python -m unittest api.test_request_security api.test_mfa
 ```
 
-Windows : remplacer `$PWD` par `%cd%` ou `${PWD}`.
-
-Résultat attendu : `BUILD SUCCESS`.
-
-### 2. Vérification du frontend (compilation)
+### Scénarios de bout en bout
 
 ```bash
-docker run --rm -v "$PWD/frontend:/app" -w /app node:22 sh -c "npm ci && npx ng build"
+docker compose exec api python -m scenarios.run_scenarios
 ```
 
-Résultat attendu : `Application bundle generation complete`.
+Le rapport est écrit dans `reports/scenarios.json`. Le script vérifie notamment le rejeu exact d'une requête, l'expiration d'un horodatage et le déplacement Lyon-Marseille.
 
-### 3. Test de bout en bout
+### Tests backend Spring
+
+```bash
+docker run --rm -v "${PWD}/backend:/app" -v ztb-m2:/root/.m2 -w /app maven:3.9-eclipse-temurin-21 mvn -B test
+```
+
+Sous Windows cmd, remplacez `${PWD}` par `%cd%`.
+
+### Compilation frontend
+
+```bash
+docker run --rm -v "${PWD}/frontend:/app" -w /app node:22 sh -c "npm ci && npx ng build"
+```
+
+Sous Windows cmd, remplacez `${PWD}` par `%cd%`.
+
+### Vérifications HTTP
 
 ```bash
 curl http://localhost:8000/health
@@ -360,13 +273,67 @@ curl http://localhost:8081/api/health
 curl -i http://localhost:8081/api/stations
 ```
 
-Le dernier appel doit renvoyer un `401` si aucun jeton n'est fourni.
+Le dernier appel doit retourner `401` lorsqu'aucun jeton n'est fourni.
+
+### Benchmark
+
+```bash
+docker compose cp scenarios/benchmark.py api:/app/scenarios/benchmark.py
+docker compose exec api python /app/scenarios/benchmark.py
+```
+
+Les résultats sont enregistrés dans `reports/benchmark.json`.
+
+## Arrêt et remise à zéro
+
+Arrêt avec conservation des données :
+
+```bash
+docker compose down
+```
+
+Redémarrage propre en conservant PostgreSQL, les profils MFA et les données IPFS :
+
+```bash
+docker compose down
+docker compose up --build
+```
+
+Remise à zéro complète :
+
+```bash
+docker compose down -v
+docker compose up --build
+```
+
+La commande `-v` supprime les volumes Docker : PostgreSQL, les identités locales, les secrets MFA, le volume IPFS et les déploiements de contrats sont recréés au démarrage.
+
+## Structure du projet
+
+```text
+ztb/
+├── api/                    # FastAPI : décision, MFA, anti-rejeu
+├── ai/                     # Prétraitement, entraînement et scoring IA
+├── backend/                # Spring Boot : API métier et administration
+├── blockchain/             # Smart contracts Solidity et Hardhat
+├── frontend/               # Interface Angular
+├── keycloak/themes/ztb/    # Thème de connexion
+├── scripts/                # Initialisation, seed et sniffer
+├── scenarios/              # Scénarios de démonstration et benchmark
+├── docker/                 # Dockerfiles Python et attaquant
+├── docs/                   # Notes Docker et Spring/Angular
+├── reports/                # Rapports et résultats d'entraînement
+├── docker-compose.yml      # Stack Docker complète
+└── .env.example            # Exemple de configuration locale
+```
 
 ## Commandes utiles
 
 ```bash
 docker compose ps
+docker compose logs -f api
 docker compose logs -f backend
+docker compose logs -f sniffer
 docker compose up -d --build backend
 docker compose up -d --force-recreate sniffer
 docker compose down
@@ -376,48 +343,22 @@ docker compose down -v
 ## Dépannage
 
 | Symptôme | Solution |
-| --- | --- |
-| `Cannot connect to the Docker daemon` | Démarrer Docker Desktop ou exécuter `sudo systemctl start docker` |
-| `port is already allocated` | Libérer le port concerné ou modifier le premier chiffre dans `docker-compose.yml` |
-| `401 invalid_token` | Passer par `localhost:4200` ou `127.0.0.1:8180`, jamais par l'IP de la machine |
-| `Toujours MFA pour alice` | Relancer avec `docker compose down -v && docker compose up --build` |
-| `L'attaque ne déclenche rien` | Recréer le service `sniffer` puis relancer l'attaque |
-| `Build très long la première fois` | C'est normal ; Maven et npm télécharge des dépendances et utilisent le cache ensuite |
-| `Manque de mémoire` | Donner 6 à 8 Go de RAM à Docker Desktop |
-| `Tout est cassé` | Exécuter `docker compose down -v` puis `docker compose up --build` |
-
-## Structure du projet
-
-```text
-ztb/
-├── docker-compose.yml        # Lance toute la chaîne (docker compose up --build)
-├── .env.example              # Variables à copier dans .env (secrets locaux)
-├── frontend/                 # Interface web Angular
-├── backend/                  # API métier Spring Boot (bornes, sessions, admin) + tests
-├── api/                      # Moteur Zero Trust FastAPI : décision, MFA, anti-rejeu + tests
-├── ai/                       # Pipeline IA : prétraitement, entraînement, scoring de risque
-├── models/                   # Modèles IA entraînés (risk_bundle.joblib utilisé par l'API)
-├── data/processed/           # Flux réseau de démonstration
-├── reports/                  # Résultats d'entraînement (métriques, comparaison des modèles)
-├── blockchain/               # Smart contracts Solidity + Hardhat
-├── keycloak/themes/ztb/      # Thème de la page de connexion Keycloak (même design que le site)
-├── scripts/                  # Initialisation (Keycloak, identités on-chain) et sniffer réseau
-├── scenarios/                # Scénarios de test automatisés de bout en bout
-├── docker/                   # Dockerfiles Python et attaquant de démonstration
-└── docs/                     # Documentation détaillée
-```
-
-Fichiers générés, non versionnés : `deployments/` (adresses des contrats), `blockchain/artifacts|cache|types/`, `backend/target/`, `frontend/.angular/`, `node_modules/`, `reports/scenarios.json`.
+|---|---|
+| Docker daemon indisponible | Démarrez Docker Desktop ou `sudo systemctl start docker`. |
+| Port déjà utilisé | Identifiez le processus avec `netstat -ano \| findstr :<port>` sous Windows, puis libérez le port ou modifiez le premier nombre dans `ports:`. |
+| `401 invalid_token` | Utilisez `localhost:4200` et `127.0.0.1:8180`, sans passer par une adresse IP de la machine. |
+| Keycloak ne démarre pas | Consultez `docker compose logs keycloak-init` et attendez la fin de son initialisation. |
+| Alice demande toujours la MFA | Vérifiez `docker compose logs seed`, puis réinitialisez avec `docker compose down -v` si nécessaire. |
+| L'attaque ne déclenche rien | Recréez le sniffer avec `docker compose up -d --force-recreate sniffer`, puis relancez l'attaque. |
+| IPFS ne répond pas | Vérifiez `docker compose ps ipfs` et `docker compose logs ipfs`. |
+| Premier build trop lent | Maven, npm et les dépendances sont encore téléchargés ; les lancements suivants utilisent le cache Docker. |
+| Erreur sur `ZTB_MASTER_KEY` | Générez une nouvelle clé puis ajoutez-la à `.env` avant de démarrer les services. |
 
 ## Limites connues
 
-- Les mots de passe et secrets par défaut (`admin/admin`, `change-me`) sont destinés à la démonstration uniquement.
-- La blockchain locale Hardhat est éphémère.
-- Le `sniffer` observe le trafic du conteneur `api` ; il faut le recréer après un rebuild complet de `api`.
-- La politique Zero Trust est stricte : un appareil non enregistré ne devient jamais "de confiance" automatiquement.
-- Les scénarios automatisés nécessitent les comptes de démonstration Keycloak et les profils initialisés par le service `seed`. Si la MFA d'`alice` ou de `root` n'est pas activée, le script l'active lui-même via `/mfa/enroll` + `/mfa/confirm` : le secret n'est alors connu que du script. Pour tester ensuite avec un vrai téléphone, réinitialisez la MFA (`root` → **Utilisateurs** → **Réinitialiser MFA**) ou lancez `docker compose down -v`.
-- Le secret TOTP est stocké en clair dans le volume `state` (`users.json`), côté serveur uniquement. En production, il faudrait le chiffrer (KMS/HSM).
-
-## Conclusion
-
-Ce projet illustre une architecture de contrôle d'accès Zero Trust appliquée à un cas concret de recharge de véhicules électriques. Il permet de démontrer la combinaison entre IA, politiques de sécurité, authentification forte, détection d'attaque et preuve d'intégrité blockchain.
+- Les identifiants et clés par défaut sont réservés à la démonstration.
+- La blockchain Hardhat est locale et volatile.
+- IPFS utilise un volume Docker local ; il ne constitue pas un stockage de production distribué.
+- Le sniffer observe le réseau du conteneur `api` et doit être recréé après un rebuild complet de celui-ci.
+- Une clé MFA doit être gérée par un KMS ou un HSM en production.
+- Les données d'attaque et les nonces sont temporaires, tandis que PostgreSQL et les profils MFA peuvent être persistants selon les volumes Docker.

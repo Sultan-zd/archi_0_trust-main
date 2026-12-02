@@ -6,6 +6,7 @@ from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Qu
 from pydantic import BaseModel, Field
 from ai.risk import RiskEngine
 from api import settings
+from api.ipfs_client import store_on_ipfs
 from api.chain import Chain
 from api.evidence import EvidenceStore
 from api.mfa import MfaError
@@ -78,6 +79,24 @@ def pick_flow(flow: dict | None, sample: str | None, index: int | None = None) -
 def finish(result: dict, background: BackgroundTasks, sync_audit: bool) -> dict:
     args = result.pop("_audit")
     eng = engine()
+    
+    # Envoi de la preuve sur IPFS
+    try:
+        import asyncio
+        evidence_json = json.dumps(args, default=str)
+        cid = asyncio.run(store_on_ipfs(evidence_json))
+        result["ipfs_cid"] = cid
+        print(f"📦 Preuve stockée sur IPFS : {cid}")  # Log pour la démo
+        # Ajouter le CID aux args (si args est un dict)
+        if isinstance(args, dict):
+            if 'evidence' not in args:
+                args['evidence'] = {}
+            if isinstance(args['evidence'], dict):
+                args['evidence']['ipfs_cid'] = cid
+    except Exception as e:
+        result["ipfs_error"] = str(e)
+        result["ipfs_cid"] = None
+    
     if sync_audit or not settings.ASYNC_AUDIT:
         t = time.perf_counter()
         result["audit"] = eng.write_audit(args)

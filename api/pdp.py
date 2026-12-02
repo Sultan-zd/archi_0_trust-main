@@ -1,45 +1,74 @@
+from pathlib import Path
+from typing import Any
 import json, time, uuid
 from datetime import datetime, timezone
 from ai.risk import RiskEngine
 from api import settings
+from api.crypto import encrypt_secret, decrypt_secret
 from api.chain import Chain
 from api.evidence import EvidenceStore
 from api.mfa import MfaService
 
 class UserProfiles:
-    def __init__(self, path):
-        self.path = path
-        self.data = json.loads(path.read_text()) if path.exists() else {}
+    """Gère les profils utilisateurs (zone habituelle, secret TOTP chiffré)."""
 
-    def get(self, user: str) -> dict:
-        return self.data.get(user, {})
-
-    def set(self, user: str, profile: dict) -> None:
-        self.data[user] = profile
-        self._save()
-
-    def update(self, user: str, **fields) -> None:
-        """Met a jour certains champs du profil ; une valeur None supprime le champ."""
-        profile = dict(self.data.get(user, {}))
-        for key, value in fields.items():
-            if value is None:
-                profile.pop(key, None)
-            else:
-                profile[key] = value
-        self.data[user] = profile
-        self._save()
-
-    def _save(self) -> None:
+    def __init__(self, path: str | Path):
+        self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        text = json.dumps(self.data, indent=2)
-        tmp = self.path.with_suffix(self.path.suffix + ".tmp")
-        try:
-            tmp.write_text(text)
-            tmp.replace(self.path)  # ecriture atomique (Linux / Docker)
-        except OSError:
-            # Windows peut refuser le remplacement d'un fichier ouvert : ecriture directe.
-            self.path.write_text(text)
-            tmp.unlink(missing_ok=True)
+        if not self.path.exists():
+            self.path.write_text("{}")
+
+    def _load(self) -> dict[str, dict[str, Any]]:
+        return json.loads(self.path.read_text() or "{}")
+
+    def _save(self, data: dict[str, dict[str, Any]]) -> None:
+        self.path.write_text(json.dumps(data, indent=2))
+
+    def get(self, user: str) -> dict[str, Any] | None:
+        data = self._load()
+        profile = data.get(user)
+        if not profile:
+            return None
+        if "totp_secret" in profile and profile["totp_secret"]:
+            try:
+                profile["totp_secret"] = decrypt_secret(profile["totp_secret"])
+            except Exception:
+                pass
+        return profile
+
+    def set(self, user: str, profile: dict[str, Any]) -> None:
+        data = self._load()
+        stored = dict(profile)
+        if "totp_secret" in stored and stored["totp_secret"]:
+            stored["totp_secret"] = encrypt_secret(stored["totp_secret"])
+        data[user] = stored
+        self._save(data)
+
+    def delete(self, user: str) -> None:
+        data = self._load()
+        data.pop(user, None)
+        self._save(data)
+
+    def all(self) -> dict[str, dict[str, Any]]:
+        data = self._load()
+        for profile in data.values():
+            if "totp_secret" in profile and profile["totp_secret"]:
+                try:
+                    profile["totp_secret"] = decrypt_secret(profile["totp_secret"])
+                except Exception:
+                    pass
+        return data
+
+
+    def update(self, user: str, **kwargs) -> None:
+        data = self._load()
+        if user not in data:
+            data[user] = {}
+        for key, value in kwargs.items():
+            if key == "totp_secret" and value:
+                value = encrypt_secret(value)
+            data[user][key] = value
+        self._save(data)
 
 class ZeroTrustEngine:
     def __init__(self, chain: Chain, risk: RiskEngine, evidence: EvidenceStore, profiles: UserProfiles):
