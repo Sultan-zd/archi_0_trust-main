@@ -1,0 +1,69 @@
+# Evaluation chiffree, dans une pile SEPAREE (aucun port publie, la demonstration n'est pas touchee).
+#   docker compose -f docker-compose.eval.yml run --rm --build evaluation
+#   docker compose -f docker-compose.eval.yml down -v        (nettoyage ensuite)
+# Resultats : reports/evaluation/
+name: ztb-eval
+
+services:
+  chain:
+    build: ./blockchain
+    image: ztb-chain
+    environment:
+      HARDHAT_RPC_URL: http://127.0.0.1:8545
+    healthcheck:
+      test: ["CMD", "node", "docker/rpc-ready.mjs"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+
+  deploy:
+    image: ztb-chain
+    pull_policy: never
+    command: ["sh", "docker/deploy.sh"]
+    environment:
+      HARDHAT_RPC_URL: http://chain:8545
+    volumes:
+      - deployments:/app/deployments
+    depends_on:
+      chain:
+        condition: service_healthy
+
+  redis:
+    image: redis:7-alpine
+
+  ipfs:
+    image: ipfs/kubo:v0.32.1
+    command: ["daemon", "--migrate=true", "--offline"]
+    healthcheck:
+      test: ["CMD-SHELL", "ipfs id || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  evaluation:
+    build:
+      context: .
+      dockerfile: docker/evaluation.Dockerfile
+    image: ztb-evaluation
+    environment:
+      CHAIN_RPC_URL: http://chain:8545
+      DEPLOYMENTS_FILE: /deployments/localhost.json
+      REDIS_HOST: redis
+      IPFS_API_URL: http://ipfs:5001
+      USERS_FILE: /tmp/users.json
+      EVIDENCE_DIR: /tmp/evidence
+      # Cle jetable : les comptes d'evaluation n'ont pas de secret MFA.
+      ZTB_MASTER_KEY: ZXZhbHVhdGlvbi1ldmFsdWF0aW9uLWV2YWx1YXRpb24=
+    volumes:
+      - deployments:/deployments:ro
+      - ./reports:/app/reports
+    depends_on:
+      deploy:
+        condition: service_completed_successfully
+      redis:
+        condition: service_started
+      ipfs:
+        condition: service_healthy
+
+volumes:
+  deployments:

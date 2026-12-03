@@ -1,0 +1,140 @@
+{
+  "run": {
+    "date_utc": "2026-12-02T18:13:22+00:00",
+    "sessions_per_mode": 10000,
+    "accounts_per_mode": 100,
+    "seed": 42,
+    "duration_s": 3321,
+    "distinct_network_flows": 75,
+    "ipfs_coverage": 1.0,
+    "mfa_threshold_note": "seuils des smart contracts (AccessPolicy)"
+  },
+  "modes": {
+    "avec_ia": {
+      "sessions": 10000,
+      "attacks": 4800,
+      "legit": 5200,
+      "accuracy": 0.8426,
+      "far": 0.18916666666666668,
+      "frr": 0.1280769230769231,
+      "adr": 0.4206,
+      "legit_mfa": 0.11288461538461539,
+      "attacks_stopped_by_deny": 0.7375,
+      "attacks_stopped_by_mfa_only": 0.07333333333333333,
+      "session_validity_ratio": 0.8553,
+      "legit_history_penalty_mean": 18.88,
+      "blocked_by_category": {
+        "escalade": 1.0,
+        "geolocalisation": 1.0,
+        "horaire": 0.25875,
+        "rejeu": 1.0,
+        "reseau": 1.0,
+        "usurpation": 0.60625
+      },
+      "by_role": {
+        "Admin": {
+          "normal_accepted": 0.86,
+          "attacks_accepted": 0.14485981308411214
+        },
+        "Fleet": {
+          "normal_accepted": 0.8794871794871795,
+          "attacks_accepted": 0.11756373937677053
+        },
+        "User": {
+          "normal_accepted": 0.8729281767955801,
+          "attacks_accepted": 0.21205098493626884
+        }
+      },
+      "latency_ms": {
+        "mean": 138.8,
+        "median": 136.4,
+        "p95": 196.1
+      },
+      "ai_ms": {
+        "mean": 13.0,
+        "median": 13.0,
+        "p95": 18.6
+      },
+      "policy_ms": {
+        "mean": 11.5,
+        "median": 11.6,
+        "p95": 17.2
+      },
+      "chain_log_ms": {
+        "mean": 37.4,
+        "median": 37.6,
+        "p95": 50.5
+      },
+      "risk_mean": {
+        "normal": 29.4,
+        "attaque": 63.6
+      }
+    },
+    "sans_ia": {
+      "sessions": 10000,
+      "attacks": 4800,
+      "legit": 5200,
+      "accuracy": 0.8173,
+      "far": 0.3745833333333333,
+      "frr": 0.0055769230769230765,
+      "adr": 0.2583,
+      "legit_mfa": 0.12326923076923077,
+      "attacks_stopped_by_deny": 0.5320833333333334,
+      "attacks_stopped_by_mfa_only": 0.09333333333333334,
+      "session_validity_ratio": 0.8553,
+      "legit_history_penalty_mean": 18.09,
+      "blocked_by_category": {
+        "escalade": 1.0,
+        "geolocalisation": 1.0,
+        "horaire": 0.16,
+        "rejeu": 1.0,
+        "reseau": 0.05875,
+        "usurpation": 0.53375
+      },
+      "by_role": {
+        "Admin": {
+          "normal_accepted": 0.96375,
+          "attacks_accepted": 0.2772585669781931
+        },
+        "Fleet": {
+          "normal_accepted": 1.0,
+          "attacks_accepted": 0.32294617563739375
+        },
+        "User": {
+          "normal_accepted": 1.0,
+          "attacks_accepted": 0.40324449594438005
+        }
+      },
+      "latency_ms": {
+        "mean": 125.0,
+        "median": 123.8,
+        "p95": 180.2
+      },
+      "ai_ms": {
+        "mean": 0.0,
+        "median": 0.0,
+        "p95": 0.0
+      },
+      "policy_ms": {
+        "mean": 11.7,
+        "median": 11.8,
+        "p95": 17.5
+      },
+      "chain_log_ms": {
+        "mean": 37.3,
+        "median": 37.5,
+        "p95": 50.7
+      },
+      "risk_mean": {
+        "normal": 18.7,
+        "attaque": 44.2
+      }
+    }
+  },
+  "ai_override": {
+    "pairs": 10000,
+    "frequency": 0.1645,
+    "corrected": 890,
+    "degraded": 637
+  }
+}
